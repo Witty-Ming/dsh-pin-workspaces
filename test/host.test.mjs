@@ -7,11 +7,11 @@ import { test } from 'node:test'
 import { apply } from '../lib/index.js'
 
 /** 假的工作区注册表：只实现插件用到的那三个方法。 */
-function createRegistry(ids, titles = {}) {
+function createRegistry(ids, titles = {}, sessions = {}) {
   const order = [...ids]
   return {
     order,
-    list: () => order.map(id => ({ id, title: titles[id] ?? '' })),
+    list: () => order.map(id => ({ id, title: titles[id] ?? '', sessionIds: sessions[id] ?? [] })),
     get: id => (order.includes(id) ? { id } : undefined),
     insertBefore: async (id, beforeId) => {
       order.splice(order.indexOf(id), 1)
@@ -76,9 +76,9 @@ test('路由与顺序：pin 提到最前，unpin 落到置顶区之后', async (
     assert.equal(initial.status, 200)
     assert.deepEqual(initial.body.pinnedWorkspaceIds, [])
     assert.deepEqual(initial.body.workspaces, [
-      { id: 'ws-1', title: '信号与系统' },
-      { id: 'ws-2', title: '' },
-      { id: 'ws-3', title: '' },
+      { id: 'ws-1', title: '信号与系统', sessionIds: [] },
+      { id: 'ws-2', title: '', sessionIds: [] },
+      { id: 'ws-3', title: '', sessionIds: [] },
     ])
 
     const pin1 = await json(await fetch(`${host.origin}/dsh-pin-workspaces/pin`, {
@@ -219,6 +219,46 @@ test('活跃顺序与当前工作区不一致时返回 409，且不动现有顺�
     }))
     assert.equal(res.status, 409)
     assert.equal(res.body.error, 'stale-order')
+    assert.deepEqual(registry.order, ['ws-1', 'ws-2', 'ws-3'])
+  } finally {
+    await host.close()
+  }
+})
+
+test('/state 带出会话归属，供客户端把选中会话映射回工作区', async () => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-pin-'))
+  const registry = createRegistry(['ws-1', 'ws-2'], {}, { 'ws-1': ['s-1', 's-2'] })
+  const host = await startHost({ registry, dshHome })
+  try {
+    const state = await json(await fetch(`${host.origin}/dsh-pin-workspaces/state`))
+    assert.deepEqual(state.body.workspaces[0].sessionIds, ['s-1', 's-2'])
+    assert.deepEqual(state.body.workspaces[1].sessionIds, [])
+  } finally {
+    await host.close()
+  }
+})
+
+test('活跃顺序：重复 id 或成员不符的旧快照一律拒绝', async () => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-pin-'))
+  const registry = createRegistry(['ws-1', 'ws-2', 'ws-3'])
+  const host = await startHost({ registry, dshHome })
+  try {
+    const duplicated = await json(await fetch(host.origin + '/dsh-pin-workspaces/order', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      // 长度对了，但 ws-3 缺失、ws-1 重复。
+      body: JSON.stringify({ workspaceIds: ['ws-1', 'ws-1', 'ws-2'] }),
+    }))
+    assert.equal(duplicated.status, 409)
+    assert.equal(duplicated.body.error, 'stale-order')
+    assert.deepEqual(registry.order, ['ws-1', 'ws-2', 'ws-3'])
+
+    const unknownMember = await json(await fetch(host.origin + '/dsh-pin-workspaces/order', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceIds: ['ws-1', 'ws-2', 'ws-99'] }),
+    }))
+    assert.equal(unknownMember.status, 409)
     assert.deepEqual(registry.order, ['ws-1', 'ws-2', 'ws-3'])
   } finally {
     await host.close()
