@@ -149,6 +149,9 @@ function resetWorld(workspaces, pinnedWorkspaceIds = []) {
     return rafCallbacks.length
   }
   globalThis.cancelAnimationFrame = () => {}
+  globalThis.getComputedStyle = element => ({
+    overflowY: element.style && element.style.overflowY ? element.style.overflowY : 'visible',
+  })
   globalThis.fetch = async (url, init) => {
     const path = String(url).split('?')[0]
     const body = init && init.body !== undefined ? JSON.parse(init.body) : undefined
@@ -293,6 +296,41 @@ test('图钉位置：每次 rAF 都按最新行矩形重算，滚动时不再慢
     row.setRect({ top: -60, left: 36, right: 300, bottom: -28, width: 264, height: 32 })
     stepRaf()
     assert.equal(button.style.display, 'none')
+  } finally {
+    cleanup()
+  }
+})
+
+test('滚动容器裁剪：行滚出工作区列表后图钉不浮到列表外', async () => {
+  resetWorld([{ id: 'ws-1', title: 'A', sessionIds: [] }])
+  await import('../lib/client.js')
+  const mod = loaded[0].factory(requireReact)
+  const cleanup = mod.apply(makeCtx([], []))
+  try {
+    const list = new FakeElement('div')
+    list.style.overflowY = 'auto'
+    list.setRect({ top: 260, left: 36, right: 300, bottom: 500, width: 264, height: 240 })
+    document.body.appendChild(list)
+
+    const row = addWorkspaceRow('ws-1', { top: 280, left: 36, right: 300, bottom: 312, width: 264, height: 32 })
+    row.parentNode = list
+    await flush()
+    stepRaf()
+
+    const layer = document.body.children.find(child => child.classList.contains('dsh-pinws-layer'))
+    const button = layer.children.find(child => child.getAttribute('data-ws-id') === 'ws-1')
+    assert.ok(button)
+    assert.notEqual(button.style.display, 'none')
+
+    // 行滚到列表上方，但仍在视口内：不应再显示在「新会话」按钮附近。
+    row.setRect({ top: 120, left: 36, right: 300, bottom: 152, width: 264, height: 32 })
+    stepRaf()
+    assert.equal(button.style.display, 'none')
+
+    // 滚回列表内：图钉恢复。
+    row.setRect({ top: 300, left: 36, right: 300, bottom: 332, width: 264, height: 32 })
+    stepRaf()
+    assert.equal(button.style.display, '')
   } finally {
     cleanup()
   }

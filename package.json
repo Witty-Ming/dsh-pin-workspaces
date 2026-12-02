@@ -1,6 +1,6 @@
 {
   "name": "dsh-pin-workspaces",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "把工作区置顶到侧栏最前，并让非置顶工作区按最近交流自动上移：行内图钉开关、置顶行强调色、设置页清单。",
   "type": "module",
   "main": "lib/index.js",
